@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>傅里叶变换交互演示</title>
+<style>
+:root{--bg:#fafaf7;--fg:#1d1d1b;--mut:#6b6b66;--card:#fff;--line:#e1e0d8;--c1:#2563eb;--c2:#dc2626;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#16161a;--fg:#ecece6;--mut:#9a9a92;--card:#1f1f25;--line:#34343c;--c1:#60a5fa;--c2:#f87171}}
+:root[data-theme="dark"]{--bg:#16161a;--fg:#ecece6;--mut:#9a9a92;--card:#1f1f25;--line:#34343c;--c1:#60a5fa;--c2:#f87171}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+main{max-width:980px;margin:0 auto;padding:14px}
+h1{font-size:20px;margin:6px 0 2px}
+p.sub{color:var(--mut);margin:0 0 12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:12px}
+.card h2{font-size:14px;margin:0 0 6px}
+canvas{width:100%;height:220px;display:block}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px 16px}
+label{display:block;font-size:12px;color:var(--mut)}
+label b{color:var(--fg);font-weight:600;float:right}
+input[type=range]{width:100%}
+select{width:100%;padding:4px;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:6px}
+.info{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:13px}
+.info span{color:var(--mut)}.info b{color:var(--fg)}
+.warn{color:var(--c2);margin-top:4px;min-height:1.4em}
+ul{margin:4px 0 0;padding-left:18px;color:var(--mut)}
+.lg i{display:inline-block;width:14px;height:3px;margin:0 4px 2px 10px;vertical-align:middle}
+</style></head><body><main>
+<h1>傅里叶变换交互演示</h1>
+<p class="sub">改变信号、采样率、窗函数，观察时域与频谱（FFT）如何对应。鼠标悬停在频谱上可读数。</p>
+
+<div class="card"><h2>时域波形 <span class="lg"><i style="background:var(--c1)"></i>原信号<i style="background:var(--c2)"></i>仅用前 K 个谱线重建</span></h2><canvas id="ct"></canvas></div>
+<div class="card"><h2>幅度谱（单边） <span class="lg"><i style="background:var(--c1)"></i>普通谱线<i style="background:var(--c2)"></i>被选中重建的谱线</span></h2><canvas id="cf"></canvas>
+<div id="hv" class="info"><span>悬停查看 bin 信息</span></div></div>
+
+<div class="card"><div class="info" id="rd"></div><div class="warn" id="wn"></div></div>
+
+<div class="card"><div class="grid" id="ctl">
+<label>信号类型<select id="preset">
+<option value="custom">三个正弦叠加</option><option value="square">方波</option><option value="saw">锯齿波</option>
+<option value="tri">三角波</option><option value="pulse">矩形脉冲</option><option value="chirp">啁啾（频率扫描 f1→f2）</option></select></label>
+<label>采样率 fs (Hz)<select id="fs"><option>64</option><option>128</option><option selected>256</option><option>512</option></select></label>
+<label>采样点数 N<select id="N"><option>64</option><option>128</option><option selected>256</option><option>512</option><option>1024</option></select></label>
+<label>窗函数<select id="win"><option value="rect">矩形（无窗）</option><option value="hann">Hann</option><option value="hamm">Hamming</option></select></label>
+<label>对数坐标 (dB)<select id="db"><option value="0">线性</option><option value="1">dB</option></select></label>
+</div><div class="grid" id="sl" style="margin-top:10px"></div></div>
+
+<div class="card"><h2>试一试</h2><ul>
+<li>把 f1 调成 20.5：不是 Δf 的整数倍，谱线变宽，出现泄漏；换 Hann 窗，旁瓣明显下降。</li>
+<li>把 f3 调到 fs/2 以上（如 fs=64 时 f=47）：出现混叠，谱线出现在折叠后的位置。</li>
+<li>选方波：谱线出现在奇次谐波，幅度约按 1/k 衰减；逐步增大 K，观察重建波形逼近方波及边缘的吉布斯振荡。</li>
+<li>选矩形脉冲：时域越窄，频谱越宽（sinc），体现时频不确定性。</li>
+<li>增大噪声：噪声在频谱上形成平坦的"底噪"，而正弦仍是尖峰，这就是频域找信号的优势。</li>
+<li>把 N 减小：Δf=fs/N 变大，两个相近频率会分不开。</li>
+</ul></div>
+
+<script>
+const $=id=>document.getElementById(id);
+const col=v=>getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const defs=[['f1','频率 f1 / 基频 / 起始',0.5,200,0.5,5,'Hz'],['a1','幅度 A1',0,2,0.1,1,''],['p1','相位 φ1',0,360,5,0,'°'],
+['f2','频率 f2 / 终止',0.5,200,0.5,20,'Hz'],['a2','幅度 A2',0,2,0.1,0.5,''],['p2','相位 φ2',0,360,5,0,'°'],
+['f3','频率 f3',0.5,200,0.5,47,'Hz'],['a3','幅度 A3',0,2,0.1,0.3,''],['p3','相位 φ3',0,360,5,0,'°'],
+['nz','噪声强度',0,1,0.05,0,''],['K','重建用谱线数 K（0=关闭）',0,40,1,3,'']];
+defs.forEach(d=>{const l=document.createElement('label');l.innerHTML=d[1]+'<b id="v_'+d[0]+'"></b><input type="range" id="'+d[0]+'" min="'+d[2]+'" max="'+d[3]+'" step="'+d[4]+'" value="'+d[5]+'">';$('sl').appendChild(l)});
+// fixed gaussian noise
+let sd=7;const rnd=()=>{sd|=0;sd=sd+0x6D2B79F5|0;let t=Math.imul(sd^sd>>>15,1|sd);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296};
+const G=Float64Array.from({length:1024},()=>Math.sqrt(-2*Math.log(rnd()+1e-12))*Math.cos(2*Math.PI*rnd()));
+function fft(re,im,inv){const n=re.length;for(let i=1,j=0;i<n;i++){let b=n>>1;for(;j&b;b>>=1)j^=b;j^=b;if(i<j){let t=re[i];re[i]=re[j];re[j]=t;t=im[i];im[i]=im[j];im[j]=t}}
+for(let L=2;L<=n;L<<=1){const a=2*Math.PI/L*(inv?1:-1),wr=Math.cos(a),wi=Math.sin(a);for(let i=0;i<n;i+=L){let cr=1,ci=0;for(let k=0;k<L/2;k++){const p=i+k,q=p+L/2,tr=re[q]*cr-im[q]*ci,ti=re[q]*ci+im[q]*cr;re[q]=re[p]-tr;im[q]=im[p]-ti;re[p]+=tr;im[p]+=ti;const nr=cr*wr-ci*wi;ci=cr*wi+ci*wr;cr=nr}}}
+if(inv)for(let i=0;i<n;i++){re[i]/=n;im[i]/=n}}
+function frame(c,x0,x1,y0,y1,xl,yl){const d=devicePixelRatio||1,w=c.clientWidth,h=c.clientHeight;c.width=w*d;c.height=h*d;const g=c.getContext('2d');g.setTransform(d,0,0,d,0,0);
+const m={l:46,r:10,t:8,b:28},X=v=>m.l+(v-x0)/(x1-x0)*(w-m.l-m.r),Y=v=>h-m.b-(v-y0)/(y1-y0)*(h-m.t-m.b);
+g.font='11px system-ui';g.strokeStyle=col('--line');g.fillStyle=col('--mut');g.lineWidth=1;
+for(let i=0;i<=5;i++){const xv=x0+(x1-x0)*i/5,yv=y0+(y1-y0)*i/5;g.beginPath();g.moveTo(X(xv),m.t);g.lineTo(X(xv),h-m.b);g.moveTo(m.l,Y(yv));g.lineTo(w-m.r,Y(yv));g.stroke();
+g.textAlign='center';g.fillText(+xv.toFixed(2),X(xv),h-m.b+13);g.textAlign='right';g.fillText(+yv.toFixed(2),m.l-4,Y(yv)+4)}
+g.textAlign='right';g.fillText(xl,w-m.r,h-3);g.textAlign='left';g.fillText(yl,m.l+4,m.t+10);return{g,X,Y,w,h,m}}
+let L={};
+function run(){
+const fs=+$('fs').value,N=+$('N').value,P=$('preset').value,T=N/fs;
+const f=[+$('f1').value,+$('f2').value,+$('f3').value],A=[+$('a1').value,+$('a2').value,+$('a3').value],ph=[+$('p1').value,+$('p2').value,+$('p3').value].map(v=>v*Math.PI/180);
+defs.forEach(d=>{$('v_'+d[0]).textContent=$(d[0]).value+d[6]});
+const nz=+$('nz').value,K=+$('K').value,x=new Float64Array(N),tp=2*Math.PI;
+for(let n=0;n<N;n++){const t=n/fs;let v=0;
+if(P=='custom')for(let k=0;k<3;k++)v+=A[k]*Math.sin(tp*f[k]*t+ph[k]);
+else if(P=='square')v=A[0]*(Math.sin(tp*f[0]*t+ph[0])>=0?1:-1);
+else if(P=='saw')v=A[0]*(2*(((f[0]*t+ph[0]/tp)%1+1)%1)-1);
+else if(P=='tri')v=A[0]*(2*Math.abs(2*(((f[0]*t+ph[0]/tp)%1+1)%1)-1)-1);
+else if(P=='pulse')v=(n>=N/2-N/32&&n<N/2+N/32)?A[0]:0;
+else v=A[0]*Math.sin(tp*(f[0]*t+(f[1]-f[0])/(2*T)*t*t)+ph[0]);
+x[n]=v+nz*G[n]}
+// window + spectrum
+const w=new Float64Array(N),wt=$('win').value;
+for(let n=0;n<N;n++)w[n]=wt=='hann'?.5-.5*Math.cos(tp*n/N):wt=='hamm'?.54-.46*Math.cos(tp*n/N):1;
+let cg=0;for(const v of w)cg+=v;cg/=N;
+const re=Float64Array.from(x,(v,n)=>v*w[n]),im=new Float64Array(N);fft(re,im,false);
+const H=N/2,mag=new Float64Array(H+1);
+for(let k=0;k<=H;k++)mag[k]=(k==0||k==H?1:2)*Math.hypot(re[k],im[k])/(N*cg);
+// reconstruction (unwindowed) from top-K bins
+let rec=null,err=0;
+if(K>0){const r2=Float64Array.from(x),i2=new Float64Array(N);fft(r2,i2,false);
+const mm=Array.from({length:H+1},(_,k)=>[k,Math.hypot(r2[k],i2[k])]).sort((a,b)=>b[1]-a[1]);
+const keep=new Set(mm.slice(0,K).map(a=>a[0]));L.keep=new Set(mag.map((_,k)=>k).filter(k=>false));
+const a=new Float64Array(N),b=new Float64Array(N);
+keep.forEach(k=>{a[k]=r2[k];b[k]=i2[k];if(k>0&&k<H){a[N-k]=r2[N-k];b[N-k]=i2[N-k]}});
+fft(a,b,true);rec=a;let s=0;for(let n=0;n<N;n++)s+=(x[n]-a[n])**2;err=Math.sqrt(s/N);L.keep=keep}else L.keep=new Set();
+// time plot
+let ym=0.5;for(const v of x)ym=Math.max(ym,Math.abs(v));ym=Math.ceil(ym*12)/10;
+let p=frame($('ct'),0,T,-ym,ym,'t (秒)','幅度'),g=p.g;
+g.strokeStyle=col('--c1');g.lineWidth=1.6;g.beginPath();for(let n=0;n<N;n++){const X=p.X(n/fs),Y=p.Y(x[n]);n?g.lineTo(X,Y):g.moveTo(X,Y)}g.stroke();
+if(N<=128){g.fillStyle=col('--c1');for(let n=0;n<N;n++){g.beginPath();g.arc(p.X(n/fs),p.Y(x[n]),2,0,7);g.fill()}}
+if(rec){g.strokeStyle=col('--c2');g.lineWidth=1.4;g.setLineDash([5,3]);g.beginPath();for(let n=0;n<N;n++){const X=p.X(n/fs),Y=p.Y(rec[n]);n?g.lineTo(X,Y):g.moveTo(X,Y)}g.stroke();g.setLineDash([])}
+// spectrum plot
+const db=$('db').value=='1';let pk=0,pkk=1;for(let k=1;k<=H;k++)if(mag[k]>pk){pk=mag[k];pkk=k}
+let y0,y1,tr;if(db){const mx=20*Math.log10(Math.max(pk,1e-6));y1=Math.ceil((mx+6)/10)*10;y0=y1-90;tr=v=>Math.max(y0,20*Math.log10(v+1e-12))}else{y0=0;y1=Math.max(.5,pk*1.15);tr=v=>v}
+p=frame($('cf'),0,fs/2,y0,y1,'频率 (Hz)',db?'dB':'幅度');g=p.g;L.p={w:p.w,m:p.m,fs,N,mag};
+const bw=Math.max(1.5,(p.w-56)/H*.7);g.lineWidth=bw;
+for(let k=0;k<=H;k++){const X=p.X(k*fs/N);g.strokeStyle=L.keep.has(k)?col('--c2'):col('--c1');g.beginPath();g.moveTo(X,p.Y(y0));g.lineTo(X,p.Y(tr(mag[k])));g.stroke()}
+// readouts
+$('rd').innerHTML='<span>频率分辨率 Δf=fs/N：<b>'+(fs/N).toFixed(3)+' Hz</b></span><span>奈奎斯特频率：<b>'+fs/2+' Hz</b></span><span>观测时长：<b>'+T.toFixed(3)+' s</b></span><span>谱峰：<b>'+(pkk*fs/N).toFixed(2)+' Hz</b>（幅度 '+pk.toFixed(3)+'）</span>'+(K>0?'<span>重建 RMS 误差：<b>'+err.toFixed(4)+'</b></span>':'');
+let wn=[];if(P=='custom')for(let k=0;k<3;k++)if(A[k]>0&&f[k]>fs/2){const fa=Math.abs(f[k]-fs*Math.round(f[k]/fs));wn.push('f'+(k+1)+'='+f[k]+' Hz 超过奈奎斯特，混叠成 '+fa.toFixed(1)+' Hz')}
+if(P=='square'||P=='saw'||P=='tri')if(f[0]*3>fs/2)wn.push('高次谐波超过奈奎斯特，会折叠混叠进低频');
+$('wn').textContent=wn.join('；')}
+$('cf').addEventListener('mousemove',e=>{const q=L.p;if(!q)return;const r=e.currentTarget.getBoundingClientRect(),px=e.clientX-r.left,H=q.N/2;
+let k=Math.round((px-q.m.l)/(q.w-q.m.l-q.m.r)*H);k=Math.max(0,Math.min(H,k));
+$('hv').innerHTML='<span>bin k=<b>'+k+'</b></span><span>频率 <b>'+(k*q.fs/q.N).toFixed(2)+' Hz</b></span><span>幅度 <b>'+q.mag[k].toFixed(4)+'</b></span><span>'+(q.mag[k]>0?(20*Math.log10(q.mag[k]+1e-12)).toFixed(1):'-∞')+' dB</span>'});
+document.querySelectorAll('input,select').forEach(e=>e.addEventListener('input',run));
+addEventListener('resize',run);run();
+</script></main></body></html>
